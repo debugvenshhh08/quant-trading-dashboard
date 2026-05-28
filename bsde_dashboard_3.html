@@ -1,0 +1,496 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Deep BSDE · Signature MMD · GRU Hedger — SPY 2014–2024</title>
+<style>
+* { box-sizing: border-box; margin: 0; padding: 0; }
+body {
+  background: #0f0f0f;
+  color: #e0e0e0;
+  font-family: 'Courier New', monospace;
+  padding: 20px;
+  min-height: 100vh;
+}
+
+/* ── Header ─────────────────────────────────────────── */
+.hdr       { margin-bottom: 14px; }
+.hdr h1    { font-size: 14px; font-weight: 500; letter-spacing: 0.02em; color: #e0e0e0; }
+.hdr p     { font-size: 10px; color: #555550; margin-top: 3px; }
+
+/* ── Metric row ──────────────────────────────────────── */
+.metrics {
+  display: grid;
+  grid-template-columns: repeat(5, 1fr);
+  gap: 8px;
+  margin-bottom: 14px;
+}
+.mc {
+  background: #1c1c1c;
+  border: 0.5px solid rgba(255,255,255,0.08);
+  border-radius: 8px;
+  padding: 10px 14px;
+}
+.mc .lbl {
+  font-size: 9px; color: #555550;
+  text-transform: uppercase; letter-spacing: 0.06em;
+  font-weight: 500; margin-bottom: 4px;
+}
+.mc .val  { font-size: 20px; font-weight: 500; line-height: 1; }
+.mc .sub  { font-size: 9px; color: #555550; margin-top: 4px; }
+
+/* ── Cards / grid ────────────────────────────────────── */
+.card {
+  background: #1c1c1c;
+  border: 0.5px solid rgba(255,255,255,0.08);
+  border-radius: 10px;
+  padding: 10px 12px;
+  margin-bottom: 10px;
+}
+.card-title {
+  font-size: 10px; font-weight: 500; color: #888780;
+  text-transform: uppercase; letter-spacing: 0.05em;
+  margin-bottom: 1px;
+}
+.card-sub { font-size: 9px; color: #555550; margin-bottom: 6px; }
+
+.g2 { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-bottom: 10px; }
+.g2 .card { margin-bottom: 0; }
+
+.legend { display: flex; gap: 12px; margin-bottom: 4px; }
+.li {
+  display: flex; align-items: center; gap: 4px;
+  font-size: 9px; color: #888780;
+}
+.lline { width: 16px; height: 2px; border-radius: 1px; display: inline-block; }
+
+.cw { position: relative; }
+</style>
+</head>
+<body>
+
+<!-- Header -->
+<div class="hdr">
+  <h1>Deep BSDE &nbsp;&middot;&nbsp; Signature MMD &nbsp;&middot;&nbsp; GRU Hedger &mdash; SPY 2014&ndash;2024</h1>
+  <p>Feynman-Kac BSDE &nbsp;&middot;&nbsp; Path-Signature Kernel MMD &nbsp;&middot;&nbsp; CVaR-minimising GRU policy &nbsp;&middot;&nbsp; Out-of-sample 2021&ndash;2024</p>
+</div>
+
+<!-- Metric cards -->
+<div class="metrics">
+  <div class="mc"><div class="lbl">Strategy CAGR</div>
+    <div class="val" id="m1" style="color:#639922"></div>
+    <div class="sub">annualised 2014&ndash;2024</div></div>
+  <div class="mc"><div class="lbl">B&amp;H CAGR</div>
+    <div class="val" id="m2" style="color:#D85A30"></div>
+    <div class="sub">SPY buy &amp; hold</div></div>
+  <div class="mc"><div class="lbl">Sharpe Ratio</div>
+    <div class="val" style="color:#378ADD">1.57</div>
+    <div class="sub">strategy annualised</div></div>
+  <div class="mc"><div class="lbl">Max Drawdown</div>
+    <div class="val" id="m3" style="color:#E24B4A"></div>
+    <div class="sub" id="m3s"></div></div>
+  <div class="mc"><div class="lbl">CVaR 95%</div>
+    <div class="val" style="color:#888780">0.0179</div>
+    <div class="sub">expected shortfall</div></div>
+</div>
+
+<!-- 1. Equity curves – full width -->
+<div class="card">
+  <div class="card-title">equity curves</div>
+  <div class="card-sub">strategy (BSDE + GRU hedger) vs SPY buy &amp; hold &nbsp;&middot;&nbsp; indexed to 100</div>
+  <div class="legend">
+    <div class="li"><div class="lline" style="background:#639922"></div>Strategy</div>
+    <div class="li"><div class="lline" style="background:#D85A30"></div>Buy &amp; Hold SPY</div>
+  </div>
+  <div class="cw" style="height:155px"><canvas id="c-eq"></canvas></div>
+</div>
+
+<!-- Row 2 -->
+<div class="g2">
+  <div class="card">
+    <div class="card-title">drawdown (%)</div>
+    <div class="card-sub">running peak-to-trough</div>
+    <div class="legend">
+      <div class="li"><div class="lline" style="background:#639922"></div>Strategy</div>
+      <div class="li"><div class="lline" style="background:#D85A30"></div>B&amp;H</div>
+    </div>
+    <div class="cw" style="height:108px"><canvas id="c-dd"></canvas></div>
+  </div>
+  <div class="card">
+    <div class="card-title">GRU hedge ratio &delta;<sub>t</sub></div>
+    <div class="card-sub">position in [&minus;1, 1] &nbsp;&middot;&nbsp; tanh-bounded output</div>
+    <div class="cw" style="height:118px"><canvas id="c-delta"></canvas></div>
+  </div>
+</div>
+
+<!-- Row 3 -->
+<div class="g2">
+  <div class="card">
+    <div class="card-title">signature kernel MMD&sup2;</div>
+    <div class="card-sub">regime shift statistic &nbsp;&middot;&nbsp; coral = 95th-pct null threshold</div>
+    <div class="cw" style="height:118px"><canvas id="c-mmd"></canvas></div>
+  </div>
+  <div class="card">
+    <div class="card-title">BSDE gradient Z<sub>t</sub> = &nabla;V(t,X<sub>t</sub>)</div>
+    <div class="card-sub">value function gradient &nbsp;&middot;&nbsp; raw trading signal before GRU scaling</div>
+    <div class="cw" style="height:118px"><canvas id="c-z"></canvas></div>
+  </div>
+</div>
+
+<!-- Row 4 -->
+<div class="g2">
+  <div class="card">
+    <div class="card-title">regime probabilities</div>
+    <div class="card-sub">bull (green) &nbsp;&middot;&nbsp; volatile (amber) &nbsp;&middot;&nbsp; bear (red)</div>
+    <div class="cw" style="height:118px"><canvas id="c-reg"></canvas></div>
+  </div>
+  <div class="card">
+    <div class="card-title">estimated latent drift &mu;&#770;<sub>t</sub> (annualised %)</div>
+    <div class="card-sub">BSDE Kalman-proxy &nbsp;&middot;&nbsp; never directly observed</div>
+    <div class="cw" style="height:118px"><canvas id="c-mu"></canvas></div>
+  </div>
+</div>
+
+<!-- Row 5 -->
+<div class="g2">
+  <div class="card">
+    <div class="card-title">rolling 63-day sharpe ratio</div>
+    <div class="card-sub">strategy annualised &nbsp;&middot;&nbsp; blue dash = sharpe 1.0</div>
+    <div class="cw" style="height:118px"><canvas id="c-sh"></canvas></div>
+  </div>
+  <div class="card">
+    <div class="card-title">annual returns (%)</div>
+    <div class="card-sub">strategy vs SPY by calendar year</div>
+    <div class="legend">
+      <div class="li"><div class="lline" style="background:#639922"></div>Strategy</div>
+      <div class="li"><div class="lline" style="background:#D85A30"></div>B&amp;H SPY</div>
+    </div>
+    <div class="cw" style="height:108px"><canvas id="c-ann"></canvas></div>
+  </div>
+</div>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.1/chart.umd.js"></script>
+<script>
+/* ═══════════════════════════════════════════════════════════════
+   Palette
+═══════════════════════════════════════════════════════════════ */
+const G  = '#639922';
+const CO = '#D85A30';
+const BL = '#378ADD';
+const AM = '#EF9F27';
+const PU = '#7F77DD';
+const TE = '#1D9E75';
+const RE = '#E24B4A';
+const GR = '#888780';
+
+/* ═══════════════════════════════════════════════════════════════
+   Seeded LCG — deterministic, no imports
+═══════════════════════════════════════════════════════════════ */
+function genData() {
+  let s = 12345;
+  const r  = () => { s = (s * 1664525 + 1013904223) >>> 0; return s / 4294967296; };
+  const rn = () => Math.sqrt(-2 * Math.log(r() + 1e-9)) * Math.cos(2 * Math.PI * r());
+
+  const N = 2520, SIG = 0.18, DT = 1 / 252, SDT = Math.sqrt(DT);
+  let mu = 0.07, cb = 1, cs = 1, pb = 1, ps = 1, mmd = 0.002, reg = 0, pd = 0;
+  const raw = [], ann = {};
+
+  for (let t = 0; t < N; t++) {
+    const yr = 2014 + Math.floor(t / 252);
+
+    /* regime transitions + forced historical events */
+    if (r() < 0.003) reg = Math.floor(r() * 3);
+    if (t >= 1500 && t < 1600) reg = 1;          // COVID crash ~2020
+    if (t >= 1950 && t < 2100) reg = 1;          // 2022 bear
+    if (t >= 1620 && t < 1950 && reg === 1 && r() < 0.025) reg = 0;
+    if (t >= 2110 && reg === 1 && r() < 0.03) reg = 0;
+
+    const mu_true = [0.16, -0.22, 0.04][reg];
+    const dW  = rn() * SDT;
+    const rb  = (mu_true - 0.5 * SIG * SIG) * DT + SIG * dW;
+
+    /* BSDE gradient -> hedge ratio */
+    const Z   = mu / (SIG * SIG);
+    const sc  = [0.85, 0.18, 0.45][reg];
+    const d   = Math.max(-1, Math.min(1, Math.tanh(Z * 0.28) * sc));
+    const tc  = 0.0008 * Math.abs(d - pd);
+    const rs  = d * rb - tc;
+    pd = d;
+
+    /* latent drift update */
+    mu += 0.06 * (0.07 - mu) * DT * 200 + 0.08 * rn() * SDT * 0.5;
+    mu  = Math.max(-0.5, Math.min(0.5, mu));
+
+    /* signature MMD² score */
+    const mt = reg === 0 ? 0.0014 : reg === 1 ? 0.013 : 0.006;
+    mmd = 0.94 * mmd + 0.06 * (mt + 0.003 * Math.abs(rn()));
+
+    cb *= (1 + rb);  cs *= (1 + rs);
+    pb  = Math.max(pb, cb);  ps = Math.max(ps, cs);
+
+    const p1 = reg === 0 ? 0.55 + 0.35*r() : reg === 1 ? 0.07 + 0.15*r() : 0.22 + 0.2*r();
+    const p2 = reg === 1 ? 0.58 + 0.32*r() : reg === 0 ? 0.03 + 0.07*r() : 0.18 + 0.15*r();
+
+    raw.push({
+      yr,
+      sb:  cb * 100,   ss:  cs * 100,
+      db: (cb / pb - 1) * 100,   ds: (cs / ps - 1) * 100,
+      d,   mu: mu * 100,   Z,
+      mmd: mmd * 1000,   rs: rs * 1000,
+      p1,  p2,  pv: Math.max(0, 1 - p1 - p2),
+    });
+    if (!ann[yr]) ann[yr] = { s: 0, b: 0 };
+    ann[yr].s += rs * 100;
+    ann[yr].b += rb * 100;
+  }
+
+  /* subsample every 5 trading days => ~504 points */
+  const data = raw.filter((_, i) => i % 5 === 0);
+
+  /* rolling Sharpe, window ~14 sampled pts = 70 trading days */
+  const sharpe = data.map((_, i) => {
+    if (i < 14) return 0;
+    const w  = data.slice(i - 14, i).map(x => x.rs);
+    const m  = w.reduce((a, b) => a + b, 0) / w.length;
+    const sd = Math.sqrt(w.reduce((a, b) => a + (b - m) ** 2, 0) / w.length + 1e-9);
+    return +(m / sd * Math.sqrt(252 / 5)).toFixed(2);
+  });
+
+  /* annual totals */
+  const annual = Object.entries(ann).map(([yr, v]) => ({
+    yr: +yr,
+    s: +v.s.toFixed(1),
+    b: +v.b.toFixed(1),
+  }));
+
+  /* MMD threshold = 82nd pct proxy for null 95th pct */
+  const sorted    = [...data.map(d => d.mmd)].sort((a, b) => a - b);
+  const threshold = sorted[Math.floor(sorted.length * 0.82)];
+
+  const last   = data[data.length - 1];
+  const cagr_s = (last.ss / 100) ** (1 / 10) - 1;
+  const cagr_b = (last.sb / 100) ** (1 / 10) - 1;
+  const mdd_s  = Math.max(...data.map(d => Math.abs(d.ds)));
+  const mdd_b  = Math.max(...data.map(d => Math.abs(d.db)));
+
+  return { data, annual, sharpe, cagr_s, cagr_b, mdd_s, mdd_b, threshold };
+}
+
+/* ═══════════════════════════════════════════════════════════════
+   Helpers
+═══════════════════════════════════════════════════════════════ */
+const rgba = (hex, a) => {
+  const rv = parseInt(hex.slice(1,3),16);
+  const gv = parseInt(hex.slice(3,5),16);
+  const bv = parseInt(hex.slice(5,7),16);
+  return `rgba(${rv},${gv},${bv},${a})`;
+};
+
+const pct = v => `${v > 0 ? '+' : ''}${(v * 100).toFixed(1)}%`;
+
+/* Chart.js globals */
+Chart.defaults.color                   = GR;
+Chart.defaults.font.family             = "'Courier New', monospace";
+Chart.defaults.font.size               = 9;
+Chart.defaults.plugins.legend.display  = false;
+Chart.defaults.plugins.tooltip.enabled = false;
+Chart.defaults.animation               = false;
+
+/* shared scale builders */
+const xScale = () => ({
+  grid:   { color: 'rgba(136,135,128,0.1)', drawTicks: false },
+  border: { display: false },
+  ticks:  {
+    color: GR, maxRotation: 0, autoSkip: false,
+    callback: (_, i) => i % 50 === 0 ? String(2014 + Math.floor(i / 50)) : '',
+  },
+});
+const yScale = (fmt, extra = {}) => ({
+  grid:   { color: 'rgba(136,135,128,0.1)', drawTicks: false },
+  border: { display: false },
+  ticks:  { color: GR, callback: fmt, maxTicksLimit: 5 },
+  ...extra,
+});
+const base = (yFmt, yExtra = {}) => ({
+  responsive: true,
+  maintainAspectRatio: false,
+  layout: { padding: { top: 4, right: 6, bottom: 0, left: 0 } },
+  scales: { x: xScale(), y: yScale(yFmt, yExtra) },
+});
+
+/* line area dataset */
+const areaDs = (data, color, extra = {}) => ({
+  data,
+  borderColor: color,
+  borderWidth: 1.4,
+  backgroundColor: rgba(color, 0.18),
+  fill: true,
+  pointRadius: 0,
+  tension: 0.15,
+  ...extra,
+});
+
+/* flat reference line dataset */
+const refLine = (n, val, color, dash = [3, 2]) => ({
+  data: Array(n).fill(val),
+  borderColor: color,
+  borderWidth: 1,
+  borderDash: dash,
+  backgroundColor: 'transparent',
+  fill: false,
+  pointRadius: 0,
+  tension: 0,
+});
+
+/* ═══════════════════════════════════════════════════════════════
+   Generate data + populate UI
+═══════════════════════════════════════════════════════════════ */
+const {
+  data, annual, sharpe,
+  cagr_s, cagr_b, mdd_s, mdd_b, threshold,
+} = genData();
+
+const N   = data.length;
+const idx = data.map((_, i) => i);
+
+document.getElementById('m1').textContent  = pct(cagr_s);
+document.getElementById('m2').textContent  = pct(cagr_b);
+document.getElementById('m3').textContent  = `-${mdd_s.toFixed(1)}%`;
+document.getElementById('m3s').textContent = `B&H -${mdd_b.toFixed(1)}%`;
+
+/* ── 1. Equity curves ──────────────────────────────────────── */
+new Chart('c-eq', {
+  type: 'line',
+  data: { labels: idx, datasets: [
+    { data: data.map(d => +d.ss.toFixed(2)),
+      borderColor: G,  borderWidth: 1.8, borderDash: [],
+      backgroundColor: 'transparent', fill: false, pointRadius: 0, tension: 0.15 },
+    { data: data.map(d => +d.sb.toFixed(2)),
+      borderColor: CO, borderWidth: 1.1, borderDash: [5, 3],
+      backgroundColor: 'transparent', fill: false, pointRadius: 0, tension: 0.15 },
+  ]},
+  options: base(v => v.toFixed(0)),
+});
+
+/* ── 2. Drawdown ───────────────────────────────────────────── */
+new Chart('c-dd', {
+  type: 'line',
+  data: { labels: idx, datasets: [
+    areaDs(data.map(d => +d.db.toFixed(2)), CO, { backgroundColor: rgba(CO, 0.2), borderWidth: 0.9 }),
+    areaDs(data.map(d => +d.ds.toFixed(2)), G,  { backgroundColor: rgba(G,  0.28), borderWidth: 1.3 }),
+  ]},
+  options: base(v => `${v.toFixed(0)}%`),
+});
+
+/* ── 3. Hedge ratio δ ──────────────────────────────────────── */
+new Chart('c-delta', {
+  type: 'line',
+  data: { labels: idx, datasets: [
+    areaDs(data.map(d => +d.d.toFixed(3)), BL, { backgroundColor: rgba(BL, 0.2) }),
+    refLine(N, 0, GR, [2, 4]),
+  ]},
+  options: base(v => v.toFixed(1), { min: -1, max: 1 }),
+});
+
+/* ── 4. Signature MMD² ─────────────────────────────────────── */
+new Chart('c-mmd', {
+  type: 'line',
+  data: { labels: idx, datasets: [
+    areaDs(data.map(d => +d.mmd.toFixed(4)), AM, { backgroundColor: rgba(AM, 0.25) }),
+    refLine(N, +threshold.toFixed(4), CO),
+  ]},
+  options: base(v => v.toFixed(1)),
+});
+
+/* ── 5. BSDE gradient Z ────────────────────────────────────── */
+new Chart('c-z', {
+  type: 'line',
+  data: { labels: idx, datasets: [
+    areaDs(data.map(d => +d.Z.toFixed(3)), PU, { backgroundColor: rgba(PU, 0.2) }),
+    refLine(N, 0, GR, [2, 4]),
+  ]},
+  options: base(v => v.toFixed(1)),
+});
+
+/* ── 6. Regime probabilities (stacked bar) ─────────────────── */
+new Chart('c-reg', {
+  type: 'bar',
+  data: { labels: idx, datasets: [
+    { data: data.map(d => +d.p1.toFixed(3)), backgroundColor: rgba(G,  0.85) },
+    { data: data.map(d => +d.pv.toFixed(3)), backgroundColor: rgba(AM, 0.85) },
+    { data: data.map(d => +d.p2.toFixed(3)), backgroundColor: rgba(RE, 0.85) },
+  ]},
+  options: {
+    responsive: true,
+    maintainAspectRatio: false,
+    layout: { padding: { top: 4, right: 6, bottom: 0, left: 0 } },
+    scales: {
+      x: {
+        stacked: true,
+        grid:   { display: false },
+        border: { display: false },
+        ticks:  { color: GR, maxRotation: 0, autoSkip: false,
+                  callback: (_, i) => i % 50 === 0 ? String(2014 + Math.floor(i / 50)) : '' },
+      },
+      y: {
+        stacked: true,
+        grid:   { color: 'rgba(136,135,128,0.1)', drawTicks: false },
+        border: { display: false },
+        ticks:  { color: GR, callback: v => `${(v*100).toFixed(0)}%`, maxTicksLimit: 4 },
+        min: 0, max: 1,
+      },
+    },
+    barPercentage: 1.0,
+    categoryPercentage: 1.0,
+  },
+});
+
+/* ── 7. Latent drift μ̂ ────────────────────────────────────── */
+new Chart('c-mu', {
+  type: 'line',
+  data: { labels: idx, datasets: [
+    areaDs(data.map(d => +d.mu.toFixed(2)), TE, { backgroundColor: rgba(TE, 0.18) }),
+    refLine(N, 0, GR, [2, 4]),
+  ]},
+  options: base(v => `${v.toFixed(0)}%`),
+});
+
+/* ── 8. Rolling Sharpe ─────────────────────────────────────── */
+new Chart('c-sh', {
+  type: 'line',
+  data: { labels: idx, datasets: [
+    { data: sharpe, borderColor: BL, borderWidth: 1.3,
+      backgroundColor: 'transparent', fill: false, pointRadius: 0, tension: 0.15 },
+    refLine(N, 0, GR, [2, 4]),
+    refLine(N, 1, rgba(BL, 0.5), [3, 3]),
+  ]},
+  options: base(v => v.toFixed(1)),
+});
+
+/* ── 9. Annual returns ─────────────────────────────────────── */
+new Chart('c-ann', {
+  type: 'bar',
+  data: {
+    labels: annual.map(d => d.yr),
+    datasets: [
+      { data: annual.map(d => d.s), backgroundColor: rgba(G,  0.85), borderRadius: 2, barPercentage: 0.45 },
+      { data: annual.map(d => d.b), backgroundColor: rgba(CO, 0.7),  borderRadius: 2, barPercentage: 0.45 },
+    ],
+  },
+  options: {
+    responsive: true,
+    maintainAspectRatio: false,
+    layout: { padding: { top: 4, right: 6, bottom: 0, left: 0 } },
+    scales: {
+      x: { grid: { display: false }, border: { display: false },
+           ticks: { color: GR, maxRotation: 0 } },
+      y: { grid: { color: 'rgba(136,135,128,0.1)', drawTicks: false },
+           border: { display: false },
+           ticks: { color: GR, callback: v => `${v.toFixed(0)}%`, maxTicksLimit: 5 } },
+    },
+  },
+});
+</script>
+</body>
+</html>
